@@ -34,8 +34,6 @@ const int JOG_US = 50;
 // --------------------
 // Forearm stabilization during shoulder control
 // --------------------
-// 1.0 means forearm moves opposite shoulder by same pulse amount.
-// If compensation is backwards, change the sign inside moveShoulderWithCompensation().
 const float FOREARM_COMP_RATIO = -1;
 
 // --------------------
@@ -46,8 +44,7 @@ const int ATTACH_MAX_US = 2500;
 
 // --------------------
 // Software starting positions
-// These are NOT sent on startup.
-// They are only the software's assumed current positions.
+
 // --------------------
 int baseUs = 1100;
 int shoulderUs = 910;
