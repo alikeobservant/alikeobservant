@@ -1,0 +1,602 @@
+#include <Servo.h>
+
+// --------------------
+// Servo objects
+// --------------------
+Servo baseServo;
+Servo shoulderServo;
+Servo forearmServo;
+
+// --------------------
+// Pins
+// --------------------
+const int BASE_PIN = 9;
+const int SHOULDER_PIN = 7;
+const int FOREARM_PIN = 11;
+
+// --------------------
+// Safety ranges
+// --------------------
+const int BASE_MIN_US = 500;
+const int BASE_MAX_US = 2500;
+
+const int SHOULDER_MIN_US = 860;
+const int SHOULDER_MAX_US = 2090;
+
+const int FOREARM_MIN_US = 500;
+const int FOREARM_MAX_US = 2020;
+
+// --------------------
+// Manual jog amount
+// --------------------
+const int JOG_US = 50;
+
+// --------------------
+// Forearm stabilization during shoulder control
+// --------------------
+// 1.0 means forearm moves opposite shoulder by same pulse amount.
+// If compensation is backwards, change the sign inside moveShoulderWithCompensation().
+const float FOREARM_COMP_RATIO = -1;
+
+// --------------------
+// Attach range
+// --------------------
+const int ATTACH_MIN_US = 500;
+const int ATTACH_MAX_US = 2500;
+
+// --------------------
+// Software starting positions
+// These are NOT sent on startup.
+// They are only the software's assumed current positions.
+// --------------------
+int baseUs = 1100;
+int shoulderUs = 910;
+int forearmUs = 1234;
+
+// --------------------
+// Attach states
+// --------------------
+bool baseAttached = false;
+bool shoulderAttached = false;
+bool forearmAttached = false;
+
+// --------------------
+// Auto routine points - T routine
+// --------------------
+const int P1_BASE = 1100;
+const int P1_SHOULDER = 910;
+const int P1_FOREARM = 1234;
+
+const int P2_BASE = 1100;
+const int P2_SHOULDER = 1510;
+const int P2_FOREARM = 1178;
+
+const int P3_BASE = 2300;
+const int P3_SHOULDER = 1860;
+const int P3_FOREARM = 962;
+
+const int P4_BASE = 650;
+const int P4_SHOULDER = 1860;
+const int P4_FOREARM = 962;
+
+const int P5_BASE = 2150;
+const int P5_SHOULDER = 2010;
+const int P5_FOREARM = 1148;
+
+// Head-shake points
+const int SHAKE_RIGHT_BASE = 2300;
+const int SHAKE_LEFT_BASE = 2000;
+const int SHAKE_SHOULDER = 2010;
+const int SHAKE_FOREARM = 1148;
+
+const int FINAL_BASE = 650;
+const int FINAL_SHOULDER = 1910;
+const int FINAL_FOREARM = 1024;
+
+// --------------------
+// Movement timing
+// --------------------
+const int FRAME_DELAY_MS = 20;
+
+const int MOVE_NORMAL_MS = 1800;
+const int MOVE_FAST_MS = 900;
+const int SHAKE_FAST_MS = 300;
+const int SHOULDER_JOG_MS = 350;
+
+// --------------------
+// Banner
+// --------------------
+void printBanner() {
+  Serial.println();
+  Serial.println(" __  __ _  __      _   _ ____  ");
+  Serial.println("|  \\/  | |/ /     | | | / ___| ");
+  Serial.println("| |\\/| | ' / _____| | | \\___ \\ ");
+  Serial.println("| |  | | . \\|_____| |_| |___) |");
+  Serial.println("|_|  |_|_|\\_\\      \\___/|____/ ");
+  Serial.println();
+  Serial.println("  Welcome to the MK-US control interface V0.1");
+  Serial.println();
+}
+
+// --------------------
+// Command list
+// --------------------
+void printCommands() {
+  Serial.println("COMMAND LIST:");
+  Serial.println("  A = Base left");
+  Serial.println("  D = Base right");
+  Serial.println("  W = Shoulder up + forearm compensation down");
+  Serial.println("  S = Shoulder down + forearm compensation up");
+  Serial.println("  Q = Manual forearm up");
+  Serial.println("  E = Manual forearm down");
+  Serial.println("  T = Run automatic gesture routine");
+  Serial.println("  R = Report positions");
+  Serial.println("  X = Detach all servos");
+  Serial.println("  H = Help");
+  Serial.println();
+}
+
+// --------------------
+// Print helpers
+// --------------------
+void printStatus() {
+  Serial.print("STATUS | Base: ");
+  Serial.print(baseUs);
+  Serial.print(" us ");
+  Serial.print(baseAttached ? "[attached]" : "[detached]");
+
+  Serial.print(" | Shoulder: ");
+  Serial.print(shoulderUs);
+  Serial.print(" us ");
+  Serial.print(shoulderAttached ? "[attached]" : "[detached]");
+
+  Serial.print(" | Forearm: ");
+  Serial.print(forearmUs);
+  Serial.print(" us ");
+  Serial.println(forearmAttached ? "[attached]" : "[detached]");
+}
+
+void printMove(const char* joint, const char* direction, int positionUs) {
+  Serial.print("MOVE | Joint: ");
+  Serial.print(joint);
+  Serial.print(" | Direction: ");
+  Serial.print(direction);
+  Serial.print(" | Position: ");
+  Serial.print(positionUs);
+  Serial.println(" us");
+}
+
+void printLimit(const char* joint, const char* direction, int positionUs) {
+  Serial.print("LIMIT | Joint: ");
+  Serial.print(joint);
+  Serial.print(" | Direction: ");
+  Serial.print(direction);
+  Serial.print(" | Position: ");
+  Serial.print(positionUs);
+  Serial.println(" us");
+}
+
+// --------------------
+// Attach helpers
+// --------------------
+void attachBaseIfNeeded() {
+  if (!baseAttached) {
+    baseServo.attach(BASE_PIN, ATTACH_MIN_US, ATTACH_MAX_US);
+    baseAttached = true;
+    Serial.println("INFO | Base servo attached on pin 9");
+  }
+}
+
+void attachShoulderIfNeeded() {
+  if (!shoulderAttached) {
+    shoulderServo.attach(SHOULDER_PIN, ATTACH_MIN_US, ATTACH_MAX_US);
+    shoulderAttached = true;
+    Serial.println("INFO | Shoulder servo attached on pin 7");
+  }
+}
+
+void attachForearmIfNeeded() {
+  if (!forearmAttached) {
+    forearmServo.attach(FOREARM_PIN, ATTACH_MIN_US, ATTACH_MAX_US);
+    forearmAttached = true;
+    Serial.println("INFO | Forearm servo attached on pin 11");
+  }
+}
+
+void attachAllIfNeeded() {
+  attachBaseIfNeeded();
+  attachShoulderIfNeeded();
+  attachForearmIfNeeded();
+}
+
+void writeAllServos() {
+  baseServo.writeMicroseconds(baseUs);
+  shoulderServo.writeMicroseconds(shoulderUs);
+  forearmServo.writeMicroseconds(forearmUs);
+}
+
+// --------------------
+// Smooth easing function
+// Slow start, smooth middle, slow stop
+// --------------------
+float smoothStep(float x) {
+  return x * x * (3.0 - 2.0 * x);
+}
+
+// --------------------
+// Smooth coordinated movement
+// Moves all three joints together.
+// --------------------
+void smoothMoveTo(int targetBase, int targetShoulder, int targetForearm, int durationMs, const char* label) {
+  attachAllIfNeeded();
+
+  targetBase = constrain(targetBase, BASE_MIN_US, BASE_MAX_US);
+  targetShoulder = constrain(targetShoulder, SHOULDER_MIN_US, SHOULDER_MAX_US);
+  targetForearm = constrain(targetForearm, FOREARM_MIN_US, FOREARM_MAX_US);
+
+  int startBase = baseUs;
+  int startShoulder = shoulderUs;
+  int startForearm = forearmUs;
+
+  int steps = durationMs / FRAME_DELAY_MS;
+  if (steps < 1) {
+    steps = 1;
+  }
+
+  Serial.print("AUTO | Moving to ");
+  Serial.println(label);
+
+  for (int i = 0; i <= steps; i++) {
+    float t = (float)i / (float)steps;
+    float eased = smoothStep(t);
+
+    baseUs = startBase + (targetBase - startBase) * eased;
+    shoulderUs = startShoulder + (targetShoulder - startShoulder) * eased;
+    forearmUs = startForearm + (targetForearm - startForearm) * eased;
+
+    baseUs = constrain(baseUs, BASE_MIN_US, BASE_MAX_US);
+    shoulderUs = constrain(shoulderUs, SHOULDER_MIN_US, SHOULDER_MAX_US);
+    forearmUs = constrain(forearmUs, FOREARM_MIN_US, FOREARM_MAX_US);
+
+    writeAllServos();
+    delay(FRAME_DELAY_MS);
+  }
+
+  baseUs = targetBase;
+  shoulderUs = targetShoulder;
+  forearmUs = targetForearm;
+
+  writeAllServos();
+
+  Serial.print("AUTO | Reached ");
+  Serial.println(label);
+  printStatus();
+}
+
+// --------------------
+// Smooth shoulder jog with forearm stabilization
+// Used at the end of T routine.
+// --------------------
+void smoothShoulderCompJog(int shoulderDelta, int durationMs, const char* label) {
+  attachShoulderIfNeeded();
+  attachForearmIfNeeded();
+
+  int startShoulder = shoulderUs;
+  int startForearm = forearmUs;
+
+  int targetShoulder = constrain(
+    shoulderUs + shoulderDelta,
+    SHOULDER_MIN_US,
+    SHOULDER_MAX_US
+  );
+
+  int actualShoulderDelta = targetShoulder - startShoulder;
+
+  int forearmDelta = -1 * actualShoulderDelta * FOREARM_COMP_RATIO;
+
+  int targetForearm = constrain(
+    forearmUs + forearmDelta,
+    FOREARM_MIN_US,
+    FOREARM_MAX_US
+  );
+
+  int steps = durationMs / FRAME_DELAY_MS;
+  if (steps < 1) {
+    steps = 1;
+  }
+
+  Serial.print("AUTO | Shoulder compensation jog: ");
+  Serial.println(label);
+
+  for (int i = 0; i <= steps; i++) {
+    float t = (float)i / (float)steps;
+    float eased = smoothStep(t);
+
+    shoulderUs = startShoulder + (targetShoulder - startShoulder) * eased;
+    forearmUs = startForearm + (targetForearm - startForearm) * eased;
+
+    shoulderUs = constrain(shoulderUs, SHOULDER_MIN_US, SHOULDER_MAX_US);
+    forearmUs = constrain(forearmUs, FOREARM_MIN_US, FOREARM_MAX_US);
+
+    shoulderServo.writeMicroseconds(shoulderUs);
+    forearmServo.writeMicroseconds(forearmUs);
+
+    delay(FRAME_DELAY_MS);
+  }
+
+  shoulderUs = targetShoulder;
+  forearmUs = targetForearm;
+
+  shoulderServo.writeMicroseconds(shoulderUs);
+  forearmServo.writeMicroseconds(forearmUs);
+
+  Serial.print("AUTO | Finished shoulder jog: ");
+  Serial.println(label);
+  printStatus();
+}
+
+// --------------------
+// Manual shoulder movement with forearm compensation
+// --------------------
+void moveShoulderWithCompensation(int shoulderDelta, const char* shoulderDirection, const char* forearmCompDirection) {
+  attachShoulderIfNeeded();
+  attachForearmIfNeeded();
+
+  int oldShoulderUs = shoulderUs;
+  int oldForearmUs = forearmUs;
+
+  int requestedShoulderUs = shoulderUs + shoulderDelta;
+  int newShoulderUs = constrain(requestedShoulderUs, SHOULDER_MIN_US, SHOULDER_MAX_US);
+
+  int actualShoulderDelta = newShoulderUs - oldShoulderUs;
+
+  int forearmDelta = -1 * actualShoulderDelta * FOREARM_COMP_RATIO;
+  int requestedForearmUs = forearmUs + forearmDelta;
+  int newForearmUs = constrain(requestedForearmUs, FOREARM_MIN_US, FOREARM_MAX_US);
+
+  shoulderUs = newShoulderUs;
+  forearmUs = newForearmUs;
+
+  shoulderServo.writeMicroseconds(shoulderUs);
+  forearmServo.writeMicroseconds(forearmUs);
+
+  if (shoulderUs == oldShoulderUs) {
+    printLimit("Shoulder", shoulderDirection, shoulderUs);
+  }
+
+  if (forearmUs == oldForearmUs && forearmDelta != 0) {
+    printLimit("Forearm", forearmCompDirection, forearmUs);
+  }
+
+  printMove("Shoulder", shoulderDirection, shoulderUs);
+  printMove("Forearm", forearmCompDirection, forearmUs);
+
+  Serial.print("IK-COMP | Shoulder delta: ");
+  Serial.print(actualShoulderDelta);
+  Serial.print(" us | Forearm delta: ");
+  Serial.print(forearmUs - oldForearmUs);
+  Serial.println(" us");
+}
+
+// --------------------
+// Automatic T routine
+// --------------------
+void runAutoRoutine() {
+  Serial.println();
+  Serial.println("AUTO | New gesture routine started");
+
+  attachAllIfNeeded();
+
+  // 1
+  smoothMoveTo(P1_BASE, P1_SHOULDER, P1_FOREARM, MOVE_NORMAL_MS, "POINT 1");
+
+  // 2
+  smoothMoveTo(P2_BASE, P2_SHOULDER, P2_FOREARM, MOVE_NORMAL_MS, "POINT 2");
+
+  // 3
+  smoothMoveTo(P3_BASE, P3_SHOULDER, P3_FOREARM, MOVE_NORMAL_MS, "POINT 3");
+
+  // 4
+  smoothMoveTo(P4_BASE, P4_SHOULDER, P4_FOREARM, MOVE_FAST_MS, "POINT 4");
+
+  // 5
+  smoothMoveTo(P5_BASE, P5_SHOULDER, P5_FOREARM, MOVE_NORMAL_MS, "POINT 5");
+
+  // --------------------
+  // Fast double head-shake "no"
+  // --------------------
+  Serial.println("AUTO | Shaking head NO");
+
+  smoothMoveTo(SHAKE_RIGHT_BASE, SHAKE_SHOULDER, SHAKE_FOREARM, SHAKE_FAST_MS, "NO SHAKE RIGHT 1");
+  smoothMoveTo(SHAKE_LEFT_BASE, SHAKE_SHOULDER, SHAKE_FOREARM, SHAKE_FAST_MS, "NO SHAKE LEFT 1");
+
+  smoothMoveTo(SHAKE_RIGHT_BASE, SHAKE_SHOULDER, SHAKE_FOREARM, SHAKE_FAST_MS, "NO SHAKE RIGHT 2");
+  smoothMoveTo(SHAKE_LEFT_BASE, SHAKE_SHOULDER, SHAKE_FOREARM, SHAKE_FAST_MS, "NO SHAKE LEFT 2");
+
+  // Final point
+  smoothMoveTo(FINAL_BASE, FINAL_SHOULDER, FINAL_FOREARM, MOVE_FAST_MS, "FINAL POINT");
+
+  // --------------------
+  // Quick shoulder up/down jog with forearm stabilization
+  // --------------------
+  Serial.println("AUTO | Quick shoulder up/down jog with stabilization");
+
+  smoothShoulderCompJog(50, SHOULDER_JOG_MS, "Shoulder up 50 with forearm compensation");
+  smoothShoulderCompJog(-50, SHOULDER_JOG_MS, "Shoulder down 50 with forearm compensation");
+
+  Serial.println("AUTO | New gesture routine complete");
+  printStatus();
+  Serial.println();
+}
+
+// --------------------
+// Setup
+// --------------------
+void setup() {
+  Serial.begin(115200);
+
+  // DO NOT attach servos on startup.
+  // This prevents startup movement.
+
+  printBanner();
+  printCommands();
+
+  Serial.println("READY | Full arm controller with auto gesture routine active.");
+  Serial.println("READY | No servo pulses sent yet.");
+  printStatus();
+  Serial.println();
+}
+
+// --------------------
+// Main loop
+// --------------------
+void loop() {
+  if (Serial.available() > 0) {
+    char key = Serial.read();
+
+    if (key >= 'A' && key <= 'Z') {
+      key = key + 32;
+    }
+
+    Serial.print("KEY RECEIVED | ");
+    Serial.println(key);
+
+    // --------------------
+    // Base left
+    // --------------------
+    if (key == 'a') {
+      attachBaseIfNeeded();
+
+      int oldValue = baseUs;
+      baseUs -= JOG_US;
+      baseUs = constrain(baseUs, BASE_MIN_US, BASE_MAX_US);
+
+      baseServo.writeMicroseconds(baseUs);
+
+      if (baseUs == oldValue) {
+        printLimit("Base", "Left", baseUs);
+      }
+
+      printMove("Base", "Left", baseUs);
+    }
+
+    // --------------------
+    // Base right
+    // --------------------
+    else if (key == 'd') {
+      attachBaseIfNeeded();
+
+      int oldValue = baseUs;
+      baseUs += JOG_US;
+      baseUs = constrain(baseUs, BASE_MIN_US, BASE_MAX_US);
+
+      baseServo.writeMicroseconds(baseUs);
+
+      if (baseUs == oldValue) {
+        printLimit("Base", "Right", baseUs);
+      }
+
+      printMove("Base", "Right", baseUs);
+    }
+
+    // --------------------
+    // Shoulder up with compensation
+    // --------------------
+    else if (key == 'w') {
+      moveShoulderWithCompensation(JOG_US, "Up", "Down compensation");
+    }
+
+    // --------------------
+    // Shoulder down with compensation
+    // --------------------
+    else if (key == 's') {
+      moveShoulderWithCompensation(-JOG_US, "Down", "Up compensation");
+    }
+
+    // --------------------
+    // Manual forearm up
+    // --------------------
+    else if (key == 'q') {
+      attachForearmIfNeeded();
+
+      int oldValue = forearmUs;
+      forearmUs += JOG_US;
+      forearmUs = constrain(forearmUs, FOREARM_MIN_US, FOREARM_MAX_US);
+
+      forearmServo.writeMicroseconds(forearmUs);
+
+      if (forearmUs == oldValue) {
+        printLimit("Forearm", "Up", forearmUs);
+      }
+
+      printMove("Forearm", "Up", forearmUs);
+    }
+
+    // --------------------
+    // Manual forearm down
+    // --------------------
+    else if (key == 'e') {
+      attachForearmIfNeeded();
+
+      int oldValue = forearmUs;
+      forearmUs -= JOG_US;
+      forearmUs = constrain(forearmUs, FOREARM_MIN_US, FOREARM_MAX_US);
+
+      forearmServo.writeMicroseconds(forearmUs);
+
+      if (forearmUs == oldValue) {
+        printLimit("Forearm", "Down", forearmUs);
+      }
+
+      printMove("Forearm", "Down", forearmUs);
+    }
+
+    // --------------------
+    // Auto routine
+    // --------------------
+    else if (key == 't') {
+      runAutoRoutine();
+    }
+
+    // --------------------
+    // Report
+    // --------------------
+    else if (key == 'r') {
+      printStatus();
+    }
+
+    // --------------------
+    // Detach all
+    // --------------------
+    else if (key == 'x') {
+      if (baseAttached) {
+        baseServo.detach();
+        baseAttached = false;
+      }
+
+      if (shoulderAttached) {
+        shoulderServo.detach();
+        shoulderAttached = false;
+      }
+
+      if (forearmAttached) {
+        forearmServo.detach();
+        forearmAttached = false;
+      }
+
+      Serial.println("STOP | All servos detached.");
+      printStatus();
+    }
+
+    // --------------------
+    // Help
+    // --------------------
+    else if (key == 'h') {
+      printCommands();
+    }
+
+    else {
+      Serial.println("UNKNOWN COMMAND");
+    }
+  }
+}
